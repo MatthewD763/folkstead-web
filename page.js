@@ -298,7 +298,47 @@
   // Every line made in this page load, for the page's own check.
   var made = [];
 
+  // A page nobody has seen yet keeps its lines to itself (November 30). On an
+  // iPhone the page opened twice within three seconds, each time as a fresh
+  // visit, and the first never led anywhere. The likeliest cause, not proved:
+  // while an address is being typed, Safari loads the page it expects out of
+  // sight, the whole of it, game and all, and then loads it again when Go is
+  // pressed. Such a page made a visit of its own in the record, with three
+  // lines and nobody behind them. Now a page that opens out of sight records
+  // and sends nothing until it is first seen; if it never is, it leaves no
+  // trace. Its open line says how it opened, so the record will show whether
+  // this is the cause.
+  function visibility() {
+    try {
+      return String(document.visibilityState || '');
+    } catch (error) {
+      return '';
+    }
+  }
+  var seenAtOpen = visibility();
+  var everSeen = seenAtOpen !== 'hidden' && seenAtOpen !== 'prerender';
+  var unseen = [];
+
+  function firstSeen() {
+    if (everSeen) {
+      return;
+    }
+    everSeen = true;
+    var kept = unseen;
+    unseen = [];
+    for (var i = 0; i < kept.length; i++) {
+      add(kept[i]);
+    }
+  }
+
   function add(line) {
+    if (!everSeen) {
+      // Kept as it was made, with its own time; numbered once it is seen.
+      if (unseen.length < 500) {
+        unseen.push(line);
+      }
+      return line;
+    }
     keepWho();
     line.seq = nextSeq();
     line.visit = who.visit;
@@ -409,7 +449,7 @@
 
   function send() {
     var url = address();
-    if (!url || !settled || leaving) {
+    if (!url || !settled || leaving || !everSeen) {
       return;
     }
     if (sending) {
@@ -509,7 +549,7 @@
   // went again each time the page was hidden.
   function beacon() {
     var url = address();
-    if (!url || !navigator.sendBeacon || !settled || leaving) {
+    if (!url || !navigator.sendBeacon || !settled || leaving || !everSeen) {
       return false;
     }
     var chosen = batch(readBox().filter(function (line) {
@@ -535,11 +575,28 @@
   document.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'hidden') {
       beacon();
-    } else if (readBox().length > 0) {
+      return;
+    }
+    // Seen for the first time: its lines are now part of the record.
+    firstSeen();
+    if (readBox().length > 0) {
       send();
     }
   });
   window.addEventListener('pagehide', beacon);
+  // A page that is pressed is a page that is seen, whatever the browser says
+  // of it: should one call itself hidden while somebody plays, their record
+  // must not be lost for it.
+  ['pointerdown', 'touchstart', 'mousedown', 'keydown'].forEach(function (type) {
+    window.addEventListener(type, function () {
+      if (!everSeen) {
+        firstSeen();
+        if (readBox().length > 0) {
+          send();
+        }
+      }
+    }, { capture: true, passive: true });
+  });
   window.addEventListener('online', function () {
     // Back on the network: the sends that failed while it was away most
     // likely never left the device, so every line has its tries again.
@@ -615,7 +672,7 @@
     }
   };
 
-  note('open', { build: BUILD, how: entered() });
+  note('open', { build: BUILD, how: entered(), seen: seenAtOpen });
 
   // --- What the player sees -------------------------------------------------
 
@@ -1205,6 +1262,7 @@
       return {
         address: address(), sending: sending, lastReply: lastReply, confirmed: confirmed,
         held: readBox().filter(heldBack).length, tries: TRIES, settled: settled, leaving: leaving,
+        everSeen: everSeen, unseen: unseen.length,
         stored: boxStored, ready: ready, played: played, failed: failed,
         welcome: shown.welcome, panel: shown.panel, step: step
       };
