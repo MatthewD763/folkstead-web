@@ -201,6 +201,49 @@
     who.mark = mark;
   }());
 
+  // The mark and the name are written once, as the page opens, and that one
+  // write can be lost: on November 30 a new iPhone's first page had one mark
+  // and its second page another, though the count of lines ran on, so the
+  // first visit looked like another player's. With every line the page now
+  // looks again. A mark that is not there is written again; one that is
+  // there is taken, so that two pages open at once end under the same one.
+  function keepWho() {
+    var kept = load('mark');
+    if (/^[0-9a-f]{16}$/.test(kept || '')) {
+      who.mark = kept;
+    } else {
+      save('mark', who.mark);
+    }
+    if (who.name && load('name') !== who.name) {
+      save('name', who.name);
+    }
+  }
+
+  // How the page was come to, as the browser says: "navigate", "reload" or
+  // "back_forward"; and "fresh" when it is the page a newer build moved to.
+  // In the record since November 30, when pages on three devices were seen to
+  // open several times within seconds and nothing said why.
+  function entered() {
+    var how = '';
+    try {
+      var entries = window.performance.getEntriesByType('navigation');
+      how = entries && entries[0] && entries[0].type ? String(entries[0].type) : '';
+    } catch (error) {
+      how = '';
+    }
+    if (!how) {
+      try {
+        how = ['navigate', 'reload', 'back_forward'][window.performance.navigation.type] || '';
+      } catch (error2) {
+        how = '';
+      }
+    }
+    if (/[?&]b=/.test(String(window.location.search || ''))) {
+      how += (how ? ', ' : '') + 'fresh';
+    }
+    return how;
+  }
+
   // --- Lines and the outbox -------------------------------------------------
 
   // A number that only goes up for this browser, kept across visits. Read
@@ -256,6 +299,7 @@
   var made = [];
 
   function add(line) {
+    keepWho();
     line.seq = nextSeq();
     line.visit = who.visit;
     var length = JSON.stringify(line).length;
@@ -335,6 +379,28 @@
     return (tried[keyOf(line)] || 0) >= TRIES;
   }
 
+  // Nothing is sent, by a send or by beacon, until the page knows it is
+  // staying (November 30). A page that finds a newer build moves on to it
+  // within a second, and until now it had already sent everything that
+  // waited, which the page it moved to then sent again: an iPad and an
+  // iPhone with old lines waiting sent each of them three to five times as
+  // they opened. The page is settled once build.txt has been read and names
+  // no newer build, or Play has been pressed, or four seconds have passed, so
+  // that a build.txt that never answers cannot hold the record back.
+  var settled = !BUILD || typeof window.fetch !== 'function';
+  var leaving = false;
+
+  function settle() {
+    if (settled || leaving) {
+      return;
+    }
+    settled = true;
+    if (readBox().length > 0) {
+      send();
+    }
+  }
+  setTimeout(settle, 4000);
+
   function sendable(list) {
     return list.filter(function (line) {
       return !heldBack(line);
@@ -343,7 +409,7 @@
 
   function send() {
     var url = address();
-    if (!url) {
+    if (!url || !settled || leaving) {
       return;
     }
     if (sending) {
@@ -443,7 +509,7 @@
   // went again each time the page was hidden.
   function beacon() {
     var url = address();
-    if (!url || !navigator.sendBeacon) {
+    if (!url || !navigator.sendBeacon || !settled || leaving) {
       return false;
     }
     var chosen = batch(readBox().filter(function (line) {
@@ -549,7 +615,7 @@
     }
   };
 
-  note('open');
+  note('open', { build: BUILD, how: entered() });
 
   // --- What the player sees -------------------------------------------------
 
@@ -897,6 +963,8 @@
     }
     if (!played) {
       played = true;
+      // Once Play has been pressed the page never moves to a newer build.
+      settle();
       note('play', { loaded: ready });
     }
     if (ready || failed) {
@@ -1000,6 +1068,7 @@
       }).then(function (text) {
         var newest = String(text || '').replace(/\s+/g, ' ').replace(/^ | $/g, '');
         if (!newest || newest.length > 80 || newest === BUILD || !shown.welcome || played) {
+          settle();
           return;
         }
         var token = newest.replace(/[^0-9A-Za-z]+/g, '-');
@@ -1007,21 +1076,28 @@
         try {
           tried = window.sessionStorage.getItem(PREFIX + 'fresh') || '';
           if (tried === token) {
+            settle();
             return;
           }
           window.sessionStorage.setItem(PREFIX + 'fresh', token);
         } catch (error) {
           // With nowhere to note that it was tried, it is not tried at all.
+          settle();
           return;
         }
+        // This page is going: it sends nothing more, by a send or by beacon,
+        // and the page it moves to sends what waits.
+        leaving = true;
         var url = new URL(window.location.href);
         url.searchParams.set('b', token);
         window.location.replace(url.toString());
       }).catch(function () {
         // No answer: the page stays as it is.
+        settle();
       });
     } catch (error) {
       // The page stays as it is.
+      settle();
     }
   }
 
@@ -1128,7 +1204,7 @@
     state: function () {
       return {
         address: address(), sending: sending, lastReply: lastReply, confirmed: confirmed,
-        held: readBox().filter(heldBack).length, tries: TRIES,
+        held: readBox().filter(heldBack).length, tries: TRIES, settled: settled, leaving: leaving,
         stored: boxStored, ready: ready, played: played, failed: failed,
         welcome: shown.welcome, panel: shown.panel, step: step
       };
