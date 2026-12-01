@@ -273,13 +273,17 @@
 
   // --- Sending --------------------------------------------------------------
 
+  // A page served on this computer keeps its lines on this computer, sheet
+  // or no sheet (November 30, when the sheet got its address): the checks,
+  // and a try of a build before it goes up, must never add rows to the real
+  // record. `sheetFromHere` is for the one test that means to reach it.
   function address() {
+    var host = String(window.location.hostname || '');
+    if ((host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host === '::1') && !config.sheetFromHere) {
+      return String(config.local || '/record');
+    }
     if (config.record) {
       return String(config.record);
-    }
-    var host = String(window.location.hostname || '');
-    if (host === '127.0.0.1' || host === 'localhost' || host === '[::1]' || host === '::1') {
-      return String(config.local || '/record');
     }
     return '';
   }
