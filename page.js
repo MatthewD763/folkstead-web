@@ -312,6 +312,31 @@
   var lastReply = '';
   var confirmed = 0;
 
+  // A line is sent only so often in one visit without an answer that can be
+  // read (November 30, from the second review). A send that fails or gets no
+  // answer in time may still have reached the sheet: the sheet may have added
+  // the rows and its answer been lost, or been slow, or not been the page's
+  // to read. Until now every waiting line was then sent again every minute
+  // for as long as the page stayed open, each time adding the same rows. Now
+  // a line that has gone this many times without an answer is held back for
+  // the rest of the visit, and waits on the device for a later one; a new
+  // line is still sent, with tries of its own. An answer that is read and
+  // says no ("refused", "busy") added no rows, so it uses up no tries. And a
+  // line goes by beacon once in a visit, not each time the page is hidden.
+  var TRIES = Math.max(1, parseInt(config.sendTries, 10) || 3);
+  var tried = {};
+  var beaconed = {};
+
+  function heldBack(line) {
+    return (tried[keyOf(line)] || 0) >= TRIES;
+  }
+
+  function sendable(list) {
+    return list.filter(function (line) {
+      return !heldBack(line);
+    });
+  }
+
   function send() {
     var url = address();
     if (!url) {
@@ -321,7 +346,7 @@
       again = true;
       return;
     }
-    var waiting = readBox();
+    var waiting = sendable(readBox());
     var chosen = batch(waiting, SEND_CHARACTERS, false);
     if (chosen.length === 0) {
       return;
@@ -330,6 +355,9 @@
     sending = true;
     again = false;
     var finished = false;
+    // Whether the send ended with no answer read: it failed, or none came in
+    // time. Set false once an answer has been read, whatever it says.
+    var unread = true;
     var controller = null;
     try {
       controller = new AbortController();
@@ -355,20 +383,29 @@
       clearTimeout(timer);
       sending = false;
       lastReply = String(text === null || text === undefined ? '' : text).slice(0, 100);
+      var i;
       if (!/^ok/.test(lastReply.replace(/^\s+/, ''))) {
-        // The lines wait for the next send.
+        // The lines wait for the next send. With no answer read, they may
+        // have arrived all the same, and each has used up one of its tries.
+        if (unread) {
+          for (i = 0; i < chosen.length; i++) {
+            tried[keyOf(chosen[i])] = (tried[keyOf(chosen[i])] || 0) + 1;
+          }
+        }
         again = false;
         return;
       }
       var sent = {};
-      for (var i = 0; i < chosen.length; i++) {
+      for (i = 0; i < chosen.length; i++) {
         sent[keyOf(chosen[i])] = true;
+        delete tried[keyOf(chosen[i])];
+        delete beaconed[keyOf(chosen[i])];
       }
       writeBox(readBox().filter(function (line) {
         return !sent[keyOf(line)];
       }));
       confirmed += chosen.length;
-      if ((again || partial) && readBox().length > 0) {
+      if ((again || partial) && sendable(readBox()).length > 0) {
         again = false;
         setTimeout(send, 0);
       }
@@ -384,6 +421,7 @@
       }
       window.fetch(url, options).then(function (response) {
         return response.text().then(function (text) {
+          unread = false;
           return response.ok ? text : 'refused ' + response.status;
         });
       }).then(finish, function () {
@@ -396,30 +434,32 @@
 
   // When the page is hidden or closed, what waits goes by beacon. Those lines
   // stay waiting until a later send is answered "ok": the sheet may then have
-  // a line twice, and its seq tells it.
-  var lastBeacon = '';
-  var lastBeaconAt = -1e9;
-
+  // a line twice, and its seq tells it. A line goes by beacon once in a visit
+  // (November 30): a beacon has no answer, so a line that never gets its "ok"
+  // went again each time the page was hidden.
   function beacon() {
     var url = address();
     if (!url || !navigator.sendBeacon) {
       return false;
     }
-    var chosen = batch(readBox(), BEACON_CHARACTERS, true);
+    var chosen = batch(readBox().filter(function (line) {
+      return !beaconed[keyOf(line)];
+    }), BEACON_CHARACTERS, true);
     if (chosen.length === 0) {
       return false;
     }
-    var keys = chosen.map(keyOf).join(',');
-    if (keys === lastBeacon && clock() - lastBeaconAt < 5000) {
-      return false;
-    }
-    lastBeacon = keys;
-    lastBeaconAt = clock();
+    var queued = false;
     try {
-      return navigator.sendBeacon(url, envelope(chosen));
+      queued = navigator.sendBeacon(url, envelope(chosen));
     } catch (error) {
-      return false;
+      queued = false;
     }
+    if (queued) {
+      for (var i = 0; i < chosen.length; i++) {
+        beaconed[keyOf(chosen[i])] = true;
+      }
+    }
+    return queued;
   }
 
   document.addEventListener('visibilitychange', function () {
@@ -431,6 +471,9 @@
   });
   window.addEventListener('pagehide', beacon);
   window.addEventListener('online', function () {
+    // Back on the network: the sends that failed while it was away most
+    // likely never left the device, so every line has its tries again.
+    tried = {};
     if (readBox().length > 0) {
       send();
     }
@@ -492,7 +535,9 @@
     }
     add(line);
     var type = String(line.type || '');
-    if (now || type === 'board' || type === 'more' || type === 'closed') {
+    // A try's beginning goes at once (November 30): it is the only line a try
+    // leaves when the player gives up on it by closing the page.
+    if (now || type === 'began' || type === 'board' || type === 'more' || type === 'closed') {
       send();
     }
     if (type === 'more' && config.askAtTheEnd !== false) {
@@ -1007,7 +1052,10 @@
       'build ' + (BUILD || 'none') + ' | ' + who.where,
       'game ' + (ready ? 'up' : 'not up') + (debugAlive ? ' | ' + debugAlive : ''),
       'welcome ' + (shown.welcome ? 'up' : 'gone') + ', questions ' + (shown.panel ? 'up' : 'gone') + ' | keys go to ' + describeElement(document.activeElement),
-      'canvas ' + (rect ? 'at ' + Math.round(rect.left) + ',' + Math.round(rect.top) + ' size ' + Math.round(rect.width) + 'x' + Math.round(rect.height) + ' drawn ' + element.width + 'x' + element.height : 'none')
+      'canvas ' + (rect ? 'at ' + Math.round(rect.left) + ',' + Math.round(rect.top) + ' size ' + Math.round(rect.width) + 'x' + Math.round(rect.height) + ' drawn ' + element.width + 'x' + element.height : 'none'),
+      // The record's road (November 30), for the first test of the sheet.
+      'record ' + (address() ? 'sent on' : 'kept here: no sheet yet') + ' | waiting ' + readBox().length + ', held back ' + readBox().filter(heldBack).length +
+        ', answered ok ' + confirmed + (lastReply ? ' | last answer: ' + lastReply.slice(0, 40) : '')
     ];
     debugBox.textContent = head.concat(debugLines).join('\n');
   }
@@ -1076,6 +1124,7 @@
     state: function () {
       return {
         address: address(), sending: sending, lastReply: lastReply, confirmed: confirmed,
+        held: readBox().filter(heldBack).length, tries: TRIES,
         stored: boxStored, ready: ready, played: played, failed: failed,
         welcome: shown.welcome, panel: shown.panel, step: step
       };
