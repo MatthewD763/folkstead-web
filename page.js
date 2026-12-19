@@ -190,11 +190,15 @@
   }
 
   var who = { name: '', mark: '', visit: randomHex(8), where: describe() };
+  // Whether this page's own writing of its name failed, as on a device whose
+  // storage can be read but is full: then the name it holds is the only true
+  // copy, and what the device has is an older one.
+  var nameUnsaved = false;
   (function () {
     var given = cleanName(nameInLink());
     if (given) {
       who.name = given;
-      save('name', given);
+      nameUnsaved = !save('name', given);
     } else {
       who.name = cleanName(load('name'));
     }
@@ -212,6 +216,13 @@
   // first visit looked like another player's. With every line the page now
   // looks again. A mark that is not there is written again; one that is
   // there is taken, so that two pages open at once end under the same one.
+  // The name likewise (December 18): gone from the device, it is written
+  // again; but changed by another page of this browser, it is taken as it
+  // stands there, an emptied one too. Until then this page wrote its own
+  // name back, and a name a player had taken out returned on the next visit.
+  // Not when this page's own writing of its name failed, though: that write
+  // is tried again with every line, and until it holds, the page's name
+  // stands over the device's.
   function keepWho() {
     var kept = load('mark');
     if (/^[0-9a-f]{16}$/.test(kept || '')) {
@@ -219,8 +230,17 @@
     } else {
       save('mark', who.mark);
     }
-    if (who.name && load('name') !== who.name) {
-      save('name', who.name);
+    if (nameUnsaved) {
+      nameUnsaved = !save('name', who.name);
+    }
+    var name = load('name');
+    if (name === null || name === undefined) {
+      if (who.name) {
+        save('name', who.name);
+      }
+    } else if (!nameUnsaved && cleanName(name) !== who.name) {
+      who.name = cleanName(name);
+      followName();
     }
   }
 
@@ -287,10 +307,24 @@
     return box;
   }
 
+  // Past the most that may wait, the oldest lines are dropped: but not what a
+  // player wrote on the last card, which goes only when nothing else is left
+  // to drop. Those words are worth more than any other line, and the line
+  // under Send takes their leaving the outbox to mean the sheet has them.
   function writeBox(list) {
     var most = Math.max(1, parseInt(config.outboxMax, 10) || 300);
     if (list.length > most) {
-      list = list.slice(list.length - most);
+      var over = list.length - most;
+      var kept = [];
+      for (var i = 0; i < list.length; i++) {
+        var written = list[i] && list[i].type === 'page' && list[i].event === 'said';
+        if (over > 0 && !written) {
+          over -= 1;
+        } else {
+          kept.push(list[i]);
+        }
+      }
+      list = kept.length > most ? kept.slice(kept.length - most) : kept;
     }
     box = list;
     boxStored = save('outbox', JSON.stringify(list));
@@ -508,6 +542,7 @@
           }
         }
         again = false;
+        saidAnswered(false);
         return;
       }
       var sent = {};
@@ -520,6 +555,7 @@
         return !sent[keyOf(line)];
       }));
       confirmed += chosen.length;
+      saidAnswered(true);
       if ((again || partial) && sendable(readBox()).length > 0) {
         again = false;
         setTimeout(send, 0);
@@ -611,6 +647,7 @@
     }
   });
   setInterval(function () {
+    saidCheck();
     if (readBox().length > 0) {
       send();
     }
@@ -691,6 +728,24 @@
     return ui.name ? cleanName(ui.name.value) : who.name;
   }
 
+  // Once the box has been pressed or typed in, the page stays as it is: a
+  // newer build must not take it away with a name half typed.
+  var nameTouched = false;
+  // And while it holds letters the player typed that have not been taken
+  // yet, the box is the player's: it does not follow the device then. A box
+  // only pressed, or whose name has been taken, does.
+  var nameEdited = false;
+
+  // A box nobody has touched on this page shows the name as it now stands,
+  // so that Play on a page left open does not bring back a name that was
+  // taken out on another.
+  function followName() {
+    if (ui && ui.name && shown && shown.welcome && !nameEdited && ui.name.value !== who.name) {
+      ui.name.value = who.name;
+      showName();
+    }
+  }
+
   // The greeting and the record's line always say what Play would record.
   function showName() {
     var name = nameInBox();
@@ -714,13 +769,30 @@
     if (!ui.name) {
       return;
     }
+    if (!nameEdited && !nameUnsaved) {
+      // Nobody has typed in the box here: the name is whatever the device
+      // holds by now, and the box is brought into step with it.
+      var kept = load('name');
+      if (kept !== null && kept !== undefined && cleanName(kept) !== who.name) {
+        who.name = cleanName(kept);
+      }
+      followName();
+    }
     var name = nameInBox();
-    if (name === who.name) {
+    var same = name === who.name;
+    var held = load('name');
+    // What was typed is taken now, whatever comes of it below.
+    nameEdited = false;
+    if (same && (nameUnsaved || held === null || held === undefined || cleanName(held) === name)) {
       return;
     }
+    // Also when this page already went by that name but the device holds
+    // another by now: what the player typed here is written again.
     who.name = name;
-    save('name', name);
-    note('name', { name: name }, true);
+    nameUnsaved = !save('name', name);
+    if (!same) {
+      note('name', { name: name }, true);
+    }
   }
 
   // What is written on the last card: line ends made alike, nothing a sheet
@@ -894,7 +966,14 @@
     nameBox.setAttribute('autocorrect', 'off');
     nameBox.setAttribute('spellcheck', 'false');
     nameBox.setAttribute('enterkeyhint', 'done');
-    nameBox.addEventListener('input', showName);
+    nameBox.addEventListener('input', function () {
+      nameTouched = true;
+      nameEdited = true;
+      showName();
+    });
+    nameBox.addEventListener('focus', function () {
+      nameTouched = true;
+    });
     nameBox.addEventListener('change', function () {
       takeName();
       // The box then shows the name as it is kept.
@@ -905,7 +984,9 @@
     });
     nameBox.addEventListener('keydown', function (event) {
       // Enter ends the typing and moves on to Play; it does not press it.
-      if (event.key === 'Enter') {
+      // Not the Enter that confirms a letter being put together, as when
+      // typing Japanese or Chinese: that one belongs to the keyboard.
+      if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) {
         event.preventDefault();
         takeName();
         focusQuietly(ui.play);
@@ -1013,13 +1094,14 @@
     var saySend = makeButton('fs-button fs-send', word('saySend'));
     saySend.id = 'fs-send';
     saySend.addEventListener('click', tell);
-    var said = make('p', 'fs-said', word('said'));
+    var said = make('p', 'fs-said', '');
     said.id = 'fs-said';
     said.hidden = true;
     said.setAttribute('role', 'status');
     say.addEventListener('input', function () {
       // Writing again: the line saying it was sent has had its say.
-      said.hidden = true;
+      saidShown = false;
+      showSaid();
     });
     sayField.appendChild(sayAsk);
     sayField.appendChild(say);
@@ -1099,7 +1181,8 @@
       // unasked. Nor does the box take a press this soon, so that a double
       // tap on the last answer cannot do so either.
       focusQuietly(ui.back);
-      ui.said.hidden = true;
+      saidShown = false;
+      showSaid();
       ui.say.style.pointerEvents = 'none';
       setTimeout(function () {
         ui.say.style.pointerEvents = '';
@@ -1121,6 +1204,79 @@
     showStep(index + 1);
   }
 
+  // What the line under Send says (December 18, from the first Codex review):
+  // "sent" only once the sheet has answered for those words. Until then it
+  // says they are on their way, and when a send has failed, that they are not
+  // sent yet. Before, it said "sent" the moment Send was pressed, also with no
+  // network, when the words might never arrive.
+  var saidWaiting = {};
+  var saidLate = false;
+  var saidShown = false;
+
+  function saidStillWaiting() {
+    for (var key in saidWaiting) {
+      if (Object.prototype.hasOwnProperty.call(saidWaiting, key)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function showSaid() {
+    if (!ui.said) {
+      return;
+    }
+    var waiting = saidStillWaiting();
+    ui.said.hidden = !saidShown;
+    ui.said.textContent = word(waiting ? (saidLate ? 'saidNot' : 'saying') : 'said');
+    ui.said.className = waiting ? 'fs-said fs-said-wait' : 'fs-said';
+  }
+
+  // Words are sent once they have left the outbox, which they do only when
+  // the sheet has taken them, whichever page of this browser sent them: the
+  // outbox is the browser's, so another page open at the same time may be
+  // the one whose send was answered.
+  function saidCheck() {
+    if (!saidStillWaiting()) {
+      return;
+    }
+    var waits = {};
+    var list = readBox();
+    for (var i = 0; i < list.length; i++) {
+      waits[keyOf(list[i])] = true;
+    }
+    var gone = false;
+    for (var key in saidWaiting) {
+      if (Object.prototype.hasOwnProperty.call(saidWaiting, key) && !waits[key]) {
+        delete saidWaiting[key];
+        gone = true;
+      }
+    }
+    if (gone) {
+      if (!saidStillWaiting()) {
+        saidLate = false;
+      }
+      showSaid();
+    }
+  }
+
+  // A send of this page has ended. Without the sheet's ok, whatever words
+  // still wait are not sent yet: also those that were to go with the next
+  // send, which now waits for the minute's turn.
+  function saidAnswered(ok) {
+    if (!saidStillWaiting()) {
+      return;
+    }
+    if (ok) {
+      saidCheck();
+    } else {
+      saidLate = true;
+      showSaid();
+    }
+  }
+  // Another page of this browser has changed what the device holds.
+  window.addEventListener('storage', saidCheck);
+
   // Send, on the last card: what is written goes into the record as a line of
   // its own, at once, and the box is empty again for anything more.
   function tell() {
@@ -1133,9 +1289,15 @@
       focusQuietly(ui.say);
       return;
     }
-    note('said', { text: text });
+    // Recorded first and sent after, so that the line is known by its
+    // number before any answer to it can come.
+    var line = note('said', { text: text }, true);
+    saidWaiting[keyOf(line)] = true;
+    saidLate = !address();
+    saidShown = true;
     ui.say.value = '';
-    ui.said.hidden = false;
+    showSaid();
+    send();
     // A second press of the same double tap finds nothing to do.
     changed();
   }
@@ -1288,7 +1450,8 @@
   // Is this page the newest build? Asked once as it opens, while the welcome
   // is still up (November 27): a browser, a phone's above all, may show a copy
   // it kept, and that old copy then gives way to the new one. It reloads at
-  // most once for each build, and never once Play has been pressed.
+  // most once for each build, and never once Play has been pressed, or the
+  // box for a name has been pressed or typed in.
   function checkFresh() {
     if (!BUILD || typeof window.fetch !== 'function') {
       return;
@@ -1298,7 +1461,7 @@
         return response.ok ? response.text() : '';
       }).then(function (text) {
         var newest = String(text || '').replace(/\s+/g, ' ').replace(/^ | $/g, '');
-        if (!newest || newest.length > 80 || newest === BUILD || !shown.welcome || played) {
+        if (!newest || newest.length > 80 || newest === BUILD || !shown.welcome || played || nameTouched) {
           settle();
           return;
         }
