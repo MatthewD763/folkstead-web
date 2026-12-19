@@ -1,5 +1,7 @@
 // The page around Folkstead's web build (November 27, 2026): who is playing,
 // the play record sent on to the sheet, the welcome, and the three questions.
+// Since December 18 the welcome has a box for a name, which may be left empty,
+// and the last card of the questions a box to write in.
 //
 // It is loaded in the engine's own page, in the head, after words.js and
 // config.js. It runs before the body exists, so that window.folksteadLine is
@@ -14,6 +16,9 @@
   var config = window.FOLKSTEAD_CONFIG || {};
   var PREFIX = 'folkstead.';
   var NAME_MAX = 24;
+  // The most a player can write in the box on the last card: far below what
+  // one line of the record, or one cell of the sheet, can hold.
+  var SAID_MAX = 2000;
   // The build this page came with, written into the page as it is built
   // (November 27): shown small on the welcome, so that a tester's picture says
   // which build they had, and used to fetch the game's files afresh.
@@ -674,6 +679,70 @@
 
   note('open', { build: BUILD, how: entered(), seen: seenAtOpen });
 
+  // --- The name box (December 18) ---------------------------------------------
+  // On the welcome a player may type a name, or leave the box empty; it need
+  // not be a real one. A name in the link, or one kept on the device from an
+  // earlier visit, is already in the box and can be changed or taken out. The
+  // name is cleaned as a name in a link is, and taken when Play is pressed or
+  // the box is left, not letter by letter: a send made in the middle of the
+  // typing must not carry half a name.
+
+  function nameInBox() {
+    return ui.name ? cleanName(ui.name.value) : who.name;
+  }
+
+  // The greeting and the record's line always say what Play would record.
+  function showName() {
+    var name = nameInBox();
+    if (ui.record) {
+      ui.record.textContent = fill(name ? word('recordNamed') : word('record'), name);
+    }
+    if (ui.hello) {
+      // Kept in its place when there is no name, so that nothing on the card
+      // moves under the finger.
+      if (name) {
+        ui.hello.textContent = fill(word('hello'), name);
+      }
+      ui.hello.style.visibility = name ? '' : 'hidden';
+    }
+  }
+
+  // An empty box is kept as no name, so that a name taken out stays out. The
+  // change is a line of its own: the lines sent before it went under the old
+  // name, or under none.
+  function takeName() {
+    if (!ui.name) {
+      return;
+    }
+    var name = nameInBox();
+    if (name === who.name) {
+      return;
+    }
+    who.name = name;
+    save('name', name);
+    note('name', { name: name }, true);
+  }
+
+  // What is written on the last card: line ends made alike, nothing a sheet
+  // could not show, no empty edges, and no longer than the box allows.
+  function cleanSaid(raw) {
+    var text = String(raw === null || raw === undefined ? '' : raw);
+    text = text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+    text = text.replace(/^\s+|\s+$/g, '');
+    var characters = Array.from ? Array.from(text) : text.split('');
+    return characters.slice(0, SAID_MAX).join('').replace(/\s+$/, '');
+  }
+
+  // On a phone the screen is moved to show a box while its keyboard is up,
+  // and is not always moved back: the game must never be left out of place.
+  function settleView() {
+    try {
+      window.scrollTo(0, 0);
+    } catch (error) {
+      // The view stays as it is.
+    }
+  }
+
   // --- What the player sees -------------------------------------------------
 
   var ui = {};
@@ -800,6 +869,7 @@
       var hello = make('p', 'fs-hello', fill(word('hello'), who.name));
       hello.id = 'fs-hello';
       card.appendChild(hello);
+      ui.hello = hello;
     }
     var paragraphs = Array.isArray(words.welcome) ? words.welcome : [word('welcome')];
     paragraphs.forEach(function (text) {
@@ -807,9 +877,48 @@
         card.appendChild(make('p', 'fs-text', text));
       }
     });
+    // The name box (December 18): empty for a new player, and never asked
+    // for. Its letters are 16 pixels or more, or an iPhone would zoom in on it.
+    var field = make('div', 'fs-field');
+    var nameAsk = make('label', 'fs-label', word('nameAsk'));
+    nameAsk.id = 'fs-name-ask';
+    nameAsk.setAttribute('for', 'fs-name');
+    var nameBox = make('input', 'fs-input');
+    nameBox.id = 'fs-name';
+    nameBox.type = 'text';
+    nameBox.name = 'fs-nick';
+    nameBox.value = who.name;
+    nameBox.maxLength = NAME_MAX;
+    nameBox.setAttribute('autocomplete', 'off');
+    nameBox.setAttribute('autocapitalize', 'words');
+    nameBox.setAttribute('autocorrect', 'off');
+    nameBox.setAttribute('spellcheck', 'false');
+    nameBox.setAttribute('enterkeyhint', 'done');
+    nameBox.addEventListener('input', showName);
+    nameBox.addEventListener('change', function () {
+      takeName();
+      // The box then shows the name as it is kept.
+      if (nameBox.value !== who.name) {
+        nameBox.value = who.name;
+      }
+      showName();
+    });
+    nameBox.addEventListener('keydown', function (event) {
+      // Enter ends the typing and moves on to Play; it does not press it.
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        takeName();
+        focusQuietly(ui.play);
+      }
+    });
+    field.appendChild(nameAsk);
+    field.appendChild(nameBox);
+    card.appendChild(field);
+    ui.name = nameBox;
     var record = make('p', 'fs-note', fill(who.name ? word('recordNamed') : word('record'), who.name));
     record.id = 'fs-record';
     card.appendChild(record);
+    ui.record = record;
     var play = makeButton('fs-button fs-main', word('play'));
     play.id = 'fs-play';
     play.setAttribute('aria-live', 'polite');
@@ -885,7 +994,40 @@
     var thanks = make('div', 'fs-step fs-thanks');
     thanks.hidden = true;
     thanks.id = 'fs-thanks';
-    thanks.appendChild(make('p', 'fs-text', word('thanks')));
+    var thanked = make('p', 'fs-text', word('thanks'));
+    thanked.id = 'fs-thanked';
+    thanks.appendChild(thanked);
+    // A box to write in (December 18), for whatever the three presses could
+    // not say. Nobody has to: the card ends the same with it left empty.
+    var sayField = make('div', 'fs-field');
+    var sayAsk = make('label', 'fs-label', word('sayAsk'));
+    sayAsk.id = 'fs-say-ask';
+    sayAsk.setAttribute('for', 'fs-say');
+    var say = make('textarea', 'fs-input fs-say');
+    say.id = 'fs-say';
+    say.name = 'fs-say';
+    say.rows = 3;
+    say.maxLength = SAID_MAX;
+    say.setAttribute('autocomplete', 'off');
+    say.setAttribute('enterkeyhint', 'enter');
+    var saySend = makeButton('fs-button fs-send', word('saySend'));
+    saySend.id = 'fs-send';
+    saySend.addEventListener('click', tell);
+    var said = make('p', 'fs-said', word('said'));
+    said.id = 'fs-said';
+    said.hidden = true;
+    said.setAttribute('role', 'status');
+    say.addEventListener('input', function () {
+      // Writing again: the line saying it was sent has had its say.
+      said.hidden = true;
+    });
+    sayField.appendChild(sayAsk);
+    sayField.appendChild(say);
+    sayField.appendChild(saySend);
+    sayField.appendChild(said);
+    thanks.appendChild(sayField);
+    ui.say = say;
+    ui.said = said;
     var leave = make('p', 'fs-text', word('leave'));
     leave.id = 'fs-leave';
     thanks.appendChild(leave);
@@ -953,7 +1095,15 @@
     if (thanking) {
       ui.panel.removeAttribute('aria-labelledby');
       ui.panel.setAttribute('aria-label', word('thanks'));
+      // Not the box to write in: on a phone that would bring up its keyboard
+      // unasked. Nor does the box take a press this soon, so that a double
+      // tap on the last answer cannot do so either.
       focusQuietly(ui.back);
+      ui.said.hidden = true;
+      ui.say.style.pointerEvents = 'none';
+      setTimeout(function () {
+        ui.say.style.pointerEvents = '';
+      }, GUARD_MS);
     } else {
       ui.panel.removeAttribute('aria-label');
       ui.panel.setAttribute('aria-labelledby', 'fs-ask-' + (index + 1));
@@ -969,6 +1119,25 @@
     var choices = question.choices || [];
     note('answer', { q: index + 1, a: place + 1, words: String(choices[place] || '') });
     showStep(index + 1);
+  }
+
+  // Send, on the last card: what is written goes into the record as a line of
+  // its own, at once, and the box is empty again for anything more.
+  function tell() {
+    if (!shown.panel || step < questions().length || tooSoon()) {
+      return;
+    }
+    var text = cleanSaid(ui.say.value);
+    if (!text) {
+      // Nothing written: nothing is sent, and the box is where to write.
+      focusQuietly(ui.say);
+      return;
+    }
+    note('said', { text: text });
+    ui.say.value = '';
+    ui.said.hidden = false;
+    // A second press of the same double tap finds nothing to do.
+    changed();
   }
 
   function openPanel(by) {
@@ -995,18 +1164,22 @@
     hideLayer(ui.panel);
     ui.tab.hidden = false;
     focusGame();
+    settleView();
   }
 
   function enterGame() {
     if (!shown.welcome) {
       return;
     }
+    // The name as it stands now: it may have been typed while the game loaded.
+    takeName();
     shown.welcome = false;
     waitingToPlay = false;
     changed();
     hideLayer(ui.welcome);
     ui.tab.hidden = false;
     focusGame();
+    settleView();
     if (pendingPanel) {
       var by = pendingPanel;
       pendingPanel = '';
@@ -1018,6 +1191,7 @@
     if (!shown.welcome || waitingToPlay) {
       return;
     }
+    takeName();
     if (!played) {
       played = true;
       // Once Play has been pressed the page never moves to a newer build.

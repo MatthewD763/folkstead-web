@@ -1,5 +1,5 @@
 /* The page around Folkstead's web build: the welcome, the tab and the three
-   questions (November 27, 2026). Every class starts with fs-, so that none
+   questions (November 27, 2026), and since December 18 the two boxes. Every class starts with fs-, so that none
    meets the engine's own page. The colors are the game's: its water, its
    cards, its green button and its dark text, and the dimming of its menu. */
 
@@ -181,13 +181,91 @@
     background: #8fbfa3;
   }
 
-  .fs-choice:hover {
+  .fs-choice:hover,
+  .fs-send:hover {
     background: #f3f6ef;
   }
 
   .fs-quiet:hover {
     background: #f3f6ef;
   }
+}
+
+/* The two boxes a player may write in (December 18): a name on the welcome,
+   and anything else on the last card. Their letters are 16 pixels or more:
+   an iPhone zooms in on a box with smaller ones. And their text can be
+   selected, whatever the page around them says. */
+.fs-field {
+  margin: 16px 0 0;
+}
+
+.fs-label {
+  display: block;
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.fs-input {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 2px solid #bdc0be;
+  border-radius: 14px;
+  background: #ffffff;
+  color: #22313f;
+  font: inherit;
+  font-size: 18px;
+  font-weight: 400;
+  line-height: 1.35;
+  -webkit-appearance: none;
+  appearance: none;
+  -webkit-user-select: text;
+  user-select: text;
+  touch-action: manipulation;
+  box-shadow: none;
+}
+
+.fs-input:focus {
+  outline: none;
+  border-color: #2f7f96;
+}
+
+.fs-input:focus-visible {
+  outline: 3px solid #f2b632;
+  outline-offset: 2px;
+}
+
+textarea.fs-input {
+  min-height: 96px;
+  resize: none;
+  overflow-y: auto;
+}
+
+.fs-thanks .fs-label {
+  font-size: 17px;
+  text-align: center;
+}
+
+.fs-thanks .fs-field {
+  margin: 0 0 20px;
+}
+
+.fs-send {
+  min-height: 48px;
+  margin-top: 10px;
+  font-size: 18px;
+}
+
+.fs-said {
+  margin: 10px 0 0;
+  font-size: 16px;
+  line-height: 1.4;
+  color: #237a4b;
+  text-align: center;
 }
 
 /* The engine's progress, shown only once Play has been pressed. */
@@ -334,6 +412,48 @@
    welcome does (November 27). */
 .fs-panel.fs-ended {
   background: #2f7f96;
+}
+
+/* On a short screen, a phone's with its browser's bars above all, the cards
+   are set a little closer (December 18): with the box for a name, Play had
+   slipped under the edge of the commoner phones. Only the spaces shrink, and
+   the heading; what is read keeps its size. */
+@media (max-height: 760px) {
+  .fs-scroll {
+    padding: 10px 16px;
+    padding: max(10px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+
+  .fs-card {
+    padding: 18px 20px 18px;
+  }
+
+  .fs-title {
+    margin-bottom: 10px;
+    font-size: 30px;
+  }
+
+  .fs-hello {
+    margin: -4px 0 10px;
+  }
+
+  .fs-welcome .fs-text {
+    margin-bottom: 9px;
+    line-height: 1.4;
+  }
+
+  .fs-welcome .fs-field {
+    margin-top: 12px;
+  }
+
+  .fs-welcome .fs-label {
+    margin-bottom: 4px;
+  }
+
+  .fs-note {
+    margin: 12px 0 14px;
+    line-height: 1.4;
+  }
 }
 
 /* The look inside, with ?debug=1 in the address (November 27). It takes no

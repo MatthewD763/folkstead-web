@@ -1,18 +1,20 @@
-// Every word a player reads on the page around the game, in one place, for the
-// owner to reword. Each one is a DRAFT (November 27, 2026) until the owner has
-// worded it, and then says AGREED with its date: change the text between the
-// quotes and nothing else.
-// In anything a player reads the game is Folkstead, people are folks, and a
-// stretch is a road. {name} stands for the name in the player's link.
+// Every word a player reads on the page around the game, in one place. They
+// were worded with the owner and agreed on November 30, 2026, all but those
+// marked DRAFT below, which came with the two boxes of December 18 and wait
+// for the owner's wording. Change the text between the quotes and nothing
+// else, and only at the owner's word. In anything a player reads the game is
+// Folkstead, people are folks, and a stretch is a road. {name} stands for the
+// player's name: typed into the box on the welcome, or carried by the link.
 window.FOLKSTEAD_WORDS = {
-  // DRAFT: the welcome's heading.
+  // The welcome's heading.
   title: 'Folkstead',
 
-  // DRAFT: the greeting, shown only when the link carries a name.
+  // The greeting, shown only when a name is known as the page opens: from
+  // the link, or kept on the device from an earlier visit.
   hello: 'Hello, {name}.',
 
-  // DRAFT: the welcome's paragraphs, one per line here. The second is AGREED,
-  // November 30, 2026: stars are promised for a week, which holds on every
+  // The welcome's paragraphs, one per line here. In the second, stars are
+  // promised for a week, which holds on every
   // device, since an iPhone or iPad may forget them after a week away.
   welcome: [
     'A small puzzle with no clock. Guide your folks home: some become the bridge so the rest can cross.',
@@ -20,22 +22,28 @@ window.FOLKSTEAD_WORDS = {
     'Play with a finger or a mouse, whichever suits you.'
   ],
 
-  // AGREED, November 30, 2026: the line saying that the test records play,
-  // for a player with no name in the link.
+  // DRAFT. Above the box for a name on the welcome. The box may be left
+  // empty, and a name in the link is already in it.
+  nameAsk: 'Your name, if you like. It need not be your real one.',
+
+  // The line saying that the test records play, while the box for a name
+  // is empty.
   record: 'This test records how each board went, to help us improve the game. No email, nothing personal.',
 
-  // DRAFT: the same line when the link carries a name, which is then recorded
-  // too, so the line says so.
-  recordNamed: 'This test records how each board went, under the name in your link, {name}, to help us improve the game. No email, nothing else personal.',
+  // The same line when the box holds a name, which is then recorded too,
+  // so the line says so. DRAFT in two words only: "under the name above"
+  // was "under the name in your link", which no longer fits a name that
+  // was typed.
+  recordNamed: 'This test records how each board went, under the name above, {name}, to help us improve the game. No email, nothing else personal.',
 
-  // DRAFT: the welcome's button, and what it says while the game is still loading.
+  // The welcome's button, and what it says while the game is still loading.
   play: 'Play',
   loading: 'Loading...',
 
-  // DRAFT: the small tab at the edge of the game that opens the questions.
+  // The small tab at the edge of the game that opens the questions.
   tab: 'Done?',
 
-  // DRAFT: the three questions, each answered by one press. A choice's place in
+  // The three questions, each answered by one press. A choice's place in
   // its list is what the record keeps beside its words, so add new choices at
   // the end of a list rather than between others.
   questions: [
@@ -53,18 +61,25 @@ window.FOLKSTEAD_WORDS = {
     }
   ],
 
-  // DRAFT: the button that closes the questions before they are all answered.
+  // The button that closes the questions before they are all answered.
   back: 'Back to the game',
 
-  // DRAFT: the last card, after the third answer. It is an ending: the thanks,
+  // The last card, after the third answer. It is an ending: the thanks,
   // the line saying the player is done and may leave, and the quiet button for
   // one who would rather go on. (Until this, the last card's only button led
   // back to the game, and the user, trying it, could not see how to leave.)
   thanks: 'Thank you. That helps a great deal.',
-  // The line saying the player may leave is AGREED, November 30, 2026.
+
+  // DRAFT, all three. On the last card, between the thanks and the line
+  // below: what stands above the box to write in, its button, and the line
+  // shown once what was written has been sent.
+  sayAsk: 'Anything else you would like to tell us?',
+  saySend: 'Send',
+  said: 'Sent. Thank you.',
+
   leave: 'That is all. You can close this page now: your stars are kept on this device for at least a week, and the same link brings you back to them.',
   keep: 'Keep playing',
 
-  // DRAFT: the small label before the build's date and number, under Play.
+  // The small label before the build's date and number, under Play.
   build: 'Test build'
 };
