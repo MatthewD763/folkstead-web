@@ -42,10 +42,14 @@
   }
   // One send stays well under what the sheet takes (200,000 characters, 400
   // lines), a beacon under the 64 KB a browser allows, and a single line that
-  // is longer still is kept only as its type and number.
-  var SEND_CHARACTERS = 150000;
+  // is longer still loses its long parts (see shorten). The two budgets are
+  // counted in bytes since December 19 (from Codex's reading of the whole): a
+  // browser limits a beacon in bytes, and a character outside ASCII takes up
+  // to three of them, so that eleven waiting pieces of writing in Chinese fit
+  // a budget counted in characters and were refused whole.
+  var SEND_BYTES = 150000;
   var SEND_LINES = 300;
-  var BEACON_CHARACTERS = 60000;
+  var BEACON_BYTES = 60000;
   var LINE_CHARACTERS = 40000;
   // One quick double tap must not answer two questions, nor close what it has
   // just opened, nor reach the game under a card that has just gone: a press
@@ -121,6 +125,25 @@
     return text.slice(0, length);
   }
 
+  // A new mark or visit id, with at least one of the letters a, b, c, d or f
+  // in it (December 19, from Codex's reading of the whole). The record goes
+  // into a sheet, which takes a text of digits alone, or of digits with one
+  // e (1234e567), for a number: the leading zeros were lost and the id was
+  // changed, about one visit in thirty. Drawn again until it has one; should
+  // twenty draws not give one, an a is put in at a random place. A mark a
+  // device already keeps is never changed.
+  function newId(length) {
+    var text = '';
+    for (var i = 0; i < 20; i++) {
+      text = randomHex(length);
+      if (/[abcdf]/.test(text)) {
+        return text;
+      }
+    }
+    var place = Math.floor(Math.random() * length);
+    return text.slice(0, place) + 'a' + text.slice(place + 1);
+  }
+
   // Letters, digits, spaces, hyphens and apostrophes only, at most 24 of them.
   function cleanName(raw) {
     if (raw === null || raw === undefined) {
@@ -189,23 +212,46 @@
     return device + ', ' + (coarse ? 'touch' : 'mouse') + ', ' + width + 'x' + height;
   }
 
-  var who = { name: '', mark: '', visit: randomHex(8), where: describe() };
+  // Whether the page has been seen: see firstSeen, further down. Known here,
+  // before anything is written about who is playing.
+  function visibility() {
+    try {
+      return String(document.visibilityState || '');
+    } catch (error) {
+      return '';
+    }
+  }
+  var seenAtOpen = visibility();
+  var everSeen = seenAtOpen !== 'hidden' && seenAtOpen !== 'prerender';
+
+  // A visit has 16 characters since December 19 (from Codex's reading of the
+  // whole): with 8, two visits on any two devices could have the same, and
+  // the record tells visits apart by it.
+  var who = { name: '', mark: '', visit: newId(16), where: describe() };
   // Whether this page's own writing of its name failed, as on a device whose
   // storage can be read but is full: then the name it holds is the only true
   // copy, and what the device has is an older one.
   var nameUnsaved = false;
+  // A page not yet seen writes nothing about who is playing (December 19,
+  // from Codex's reading of the whole). It wrote the name from its link and
+  // a new mark as it opened, and a page a browser loads out of sight and
+  // throws away (Safari, while an address is typed) thereby replaced the
+  // name the device remembered. Now it holds them in memory, the link's name
+  // standing as unsaved, and writes them when it is first seen (firstSeen).
   (function () {
     var given = cleanName(nameInLink());
     if (given) {
       who.name = given;
-      nameUnsaved = !save('name', given);
+      nameUnsaved = everSeen ? !save('name', given) : true;
     } else {
       who.name = cleanName(load('name'));
     }
     var mark = load('mark');
     if (!/^[0-9a-f]{16}$/.test(mark || '')) {
-      mark = randomHex(16);
-      save('mark', mark);
+      mark = newId(16);
+      if (everSeen) {
+        save('mark', mark);
+      }
     }
     who.mark = mark;
   }());
@@ -307,11 +353,120 @@
     return box;
   }
 
+  // Once this page's writing of the outbox has failed, it works from its own
+  // copy, and another page of this browser may store lines meanwhile. Until
+  // December 19 (from Codex's reading of the whole) its next write that held
+  // laid that stale copy over the device's, and those lines were lost. Now
+  // every line the device holds that this page's list does not is kept,
+  // put among the page's own in the order they were made: all but those
+  // this page itself took out of its own copy since its writes began to
+  // fail, which were sent and answered ok. Their keys are kept until a write
+  // holds. Two pages writing in the same instant can still lose a line;
+  // storage offers no lock against that.
+  var boxGone = {};
+
+  // The keys of the lines in this page's copy that a list no longer holds.
+  function takenOut(list) {
+    var now = {};
+    var gone = [];
+    var i;
+    for (i = 0; i < list.length; i++) {
+      if (list[i] && typeof list[i] === 'object') {
+        now[keyOf(list[i])] = true;
+      }
+    }
+    for (i = 0; i < box.length; i++) {
+      if (box[i] && typeof box[i] === 'object' && !now[keyOf(box[i])]) {
+        gone.push(keyOf(box[i]));
+      }
+    }
+    return gone;
+  }
+
+  function withStored(list) {
+    var text = load('outbox');
+    var stored = null;
+    try {
+      stored = text ? JSON.parse(text) : null;
+    } catch (error) {
+      stored = null;
+    }
+    if (!Array.isArray(stored) || stored.length === 0) {
+      return list;
+    }
+    var have = {};
+    var i;
+    for (i = 0; i < list.length; i++) {
+      if (list[i]) {
+        have[keyOf(list[i])] = true;
+      }
+    }
+    var others = [];
+    for (i = 0; i < stored.length; i++) {
+      var line = stored[i];
+      if (line && typeof line === 'object' && !have[keyOf(line)] && !boxGone[keyOf(line)]) {
+        have[keyOf(line)] = true;
+        others.push(line);
+      }
+    }
+    if (others.length === 0) {
+      return list;
+    }
+    // The two lists, each in its own order already, are put together in the
+    // order their lines were made, by each line's own time (from Codex's
+    // second reading of this repair). Put before all of the page's own, a
+    // newer line of another page was taken for the oldest: the first to be
+    // dropped for room, and passed over by the last send as the page
+    // closes, which takes the newest. Where a time is missing, or the two
+    // are the same, the device's line goes first.
+    var merged = [];
+    var a = 0;
+    var b = 0;
+    while (a < others.length || b < list.length) {
+      if (b >= list.length) {
+        merged.push(others[a++]);
+      } else if (a >= others.length) {
+        merged.push(list[b++]);
+      } else if (madeBefore(list[b], others[a])) {
+        merged.push(list[b++]);
+      } else {
+        merged.push(others[a++]);
+      }
+    }
+    return merged;
+  }
+
+  function madeBefore(one, other) {
+    var first = one && typeof one.at === 'string' ? one.at : '';
+    var second = other && typeof other.at === 'string' ? other.at : '';
+    return first !== '' && second !== '' && first < second;
+  }
+
   // Past the most that may wait, the oldest lines are dropped: but not what a
   // player wrote on the last card, which goes only when nothing else is left
   // to drop. Those words are worth more than any other line, and the line
   // under Send takes their leaving the outbox to mean the sheet has them.
-  function writeBox(list) {
+  function writeBox(list, answered) {
+    // Noted whether or not writes are failing yet: should this very write
+    // fail, the device still holds what it was to take out.
+    var gone = takenOut(list);
+    for (var g = 0; g < gone.length; g++) {
+      boxGone[gone[g]] = true;
+    }
+    // And every line a send has just had answered ok, named by the send
+    // itself (from Codex's reading of this repair): one of them may have
+    // left this page's copy already, dropped for room while the send was on
+    // its way, and was then brought back from the device and sent again.
+    if (answered) {
+      for (var key in answered) {
+        if (Object.prototype.hasOwnProperty.call(answered, key)) {
+          boxGone[key] = true;
+        }
+      }
+    }
+    if (!boxStored) {
+      list = withStored(list);
+    }
     var most = Math.max(1, parseInt(config.outboxMax, 10) || 300);
     if (list.length > most) {
       var over = list.length - most;
@@ -328,10 +483,49 @@
     }
     box = list;
     boxStored = save('outbox', JSON.stringify(list));
+    if (boxStored) {
+      boxGone = {};
+    }
   }
 
   function keyOf(line) {
     return line.visit + ':' + line.seq;
+  }
+
+  // A line too long to keep keeps every part that is short, and leaves out
+  // only the long ones, saying which and how long the whole line was
+  // (December 19, from Codex's reading of the whole). Until then only its
+  // type and number were kept: a long finished try lost its board, try,
+  // result and stars, and the record showed a try given up and a result for
+  // no board. Should the short parts alone still be too long, the line is
+  // kept as before, as its type and number. Its seq and visit always stay.
+  var PART_CHARACTERS = 200;
+
+  function shorten(line, length) {
+    var kept = {};
+    var dropped = [];
+    for (var key in line) {
+      if (!Object.prototype.hasOwnProperty.call(line, key)) {
+        continue;
+      }
+      var part;
+      try {
+        part = JSON.stringify(line[key]);
+      } catch (error) {
+        part = undefined;
+      }
+      if (key === 'seq' || key === 'visit' || (typeof part === 'string' && part.length <= PART_CHARACTERS)) {
+        kept[key] = line[key];
+      } else {
+        dropped.push(key);
+      }
+    }
+    kept.cut = length;
+    kept.dropped = dropped;
+    if (JSON.stringify(kept).length > LINE_CHARACTERS) {
+      return { type: line.type, seq: line.seq, visit: line.visit, cut: length };
+    }
+    return kept;
   }
 
   // Every line made in this page load, for the page's own check.
@@ -346,16 +540,8 @@
   // lines and nobody behind them. Now a page that opens out of sight records
   // and sends nothing until it is first seen; if it never is, it leaves no
   // trace. Its open line says how it opened, so the record will show whether
-  // this is the cause.
-  function visibility() {
-    try {
-      return String(document.visibilityState || '');
-    } catch (error) {
-      return '';
-    }
-  }
-  var seenAtOpen = visibility();
-  var everSeen = seenAtOpen !== 'hidden' && seenAtOpen !== 'prerender';
+  // this is the cause. (Whether it has been seen, everSeen, is worked out
+  // further up, before anything is written about who is playing.)
   var unseen = [];
 
   function firstSeen() {
@@ -363,6 +549,10 @@
       return;
     }
     everSeen = true;
+    // What it held back about who is playing is written now, by the rules
+    // keepWho keeps: the link's name, which stands as unsaved until then,
+    // and the mark, unless another page has written one meanwhile.
+    keepWho();
     var kept = unseen;
     unseen = [];
     for (var i = 0; i < kept.length; i++) {
@@ -403,7 +593,8 @@
     line.visit = who.visit;
     var length = JSON.stringify(line).length;
     if (length > LINE_CHARACTERS) {
-      line = { type: line.type, seq: line.seq, visit: line.visit, cut: length };
+      line = shorten(line, length);
+      // The trial's mark stays on a line cut down to its type and number.
       if (look) {
         line.look = look;
       }
@@ -441,14 +632,41 @@
     });
   }
 
-  // As many lines as fit, the oldest first, or the newest for a beacon.
-  function batch(list, characters, newest) {
+  // The length of a text in bytes, as UTF-8 (December 19, from Codex's
+  // reading of the whole). An old browser has no TextEncoder: then the text
+  // is encoded as a link would be, and should even that fail (half of a
+  // character pair, which a link cannot hold), each character counts three.
+  var encoder = null;
+  try {
+    encoder = new TextEncoder();
+  } catch (error) {
+    encoder = null;
+  }
+
+  function bytesOf(text) {
+    if (encoder) {
+      try {
+        return encoder.encode(text).length;
+      } catch (error) {
+        // Counted below.
+      }
+    }
+    try {
+      return unescape(encodeURIComponent(text)).length;
+    } catch (error2) {
+      return text.length * 3;
+    }
+  }
+
+  // As many lines as fit in so many bytes, the oldest first, or the newest
+  // for a beacon.
+  function batch(list, bytes, newest) {
     var order = newest ? list.slice().reverse() : list;
     var chosen = [];
     var size = 300;
     for (var i = 0; i < order.length && chosen.length < SEND_LINES; i++) {
-      var length = JSON.stringify(order[i]).length + 1;
-      if (chosen.length > 0 && size + length > characters) {
+      var length = bytesOf(JSON.stringify(order[i])) + 1;
+      if (chosen.length > 0 && size + length > bytes) {
         break;
       }
       chosen.push(order[i]);
@@ -519,7 +737,7 @@
       return;
     }
     var waiting = sendable(readBox());
-    var chosen = batch(waiting, SEND_CHARACTERS, false);
+    var chosen = batch(waiting, SEND_BYTES, false);
     if (chosen.length === 0) {
       return;
     }
@@ -528,7 +746,12 @@
     again = false;
     var finished = false;
     // Whether the send ended with no answer read: it failed, or none came in
-    // time. Set false once an answer has been read, whatever it says.
+    // time. Set false once an answer has been read, whatever it says; but
+    // only an answer the server gave as OK, status 2xx, counts as read
+    // (December 19, from Codex's reading of the whole). The sheet gives its
+    // own "refused" and "busy" so. Any other, as a gateway's error page,
+    // may come after the sheet has added the rows, and uses up a try as no
+    // answer does: until now the same lines went again every minute.
     var unread = true;
     var controller = null;
     try {
@@ -576,7 +799,7 @@
       }
       writeBox(readBox().filter(function (line) {
         return !sent[keyOf(line)];
-      }));
+      }), sent);
       confirmed += chosen.length;
       saidAnswered(true);
       if ((again || partial) && sendable(readBox()).length > 0) {
@@ -595,14 +818,25 @@
       }
       window.fetch(url, options).then(function (response) {
         return response.text().then(function (text) {
-          unread = false;
-          return response.ok ? text : 'refused ' + response.status;
+          if (response.ok) {
+            unread = false;
+            return text;
+          }
+          return 'refused ' + response.status;
         });
       }).then(finish, function () {
         finish('failed');
       });
     } catch (error) {
       finish('failed');
+    }
+  }
+
+  function beaconOf(url, lines) {
+    try {
+      return !!navigator.sendBeacon(url, envelope(lines));
+    } catch (error) {
+      return false;
     }
   }
 
@@ -618,15 +852,18 @@
     }
     var chosen = batch(readBox().filter(function (line) {
       return !beaconed[keyOf(line)];
-    }), BEACON_CHARACTERS, true);
+    }), BEACON_BYTES, true);
     if (chosen.length === 0) {
       return false;
     }
-    var queued = false;
-    try {
-      queued = navigator.sendBeacon(url, envelope(chosen));
-    } catch (error) {
-      queued = false;
+    var queued = beaconOf(url, chosen);
+    // A browser may allow less than the budget, or have other beacons of
+    // this page still on their way (December 19, from Codex's reading of the
+    // whole): refused, the newest half is tried once more, so that something
+    // goes.
+    if (!queued && chosen.length > 1) {
+      chosen = chosen.slice(chosen.length - Math.floor(chosen.length / 2));
+      queued = beaconOf(url, chosen);
     }
     if (queued) {
       for (var i = 0; i < chosen.length; i++) {
@@ -904,6 +1141,141 @@
     }
     focusQuietly(element);
   }
+
+  // While the welcome or the questions are up, the keys stay on them
+  // (December 19, from Codex's reading of the whole). Tab could take the
+  // focus to the game's canvas under the card, and a key pressed then
+  // reached the game: R restarted a board. shield() only keeps a key from
+  // going on from the card. Now the canvas is out of the Tab order for as
+  // long as a card is up, and put back as it was when the card goes; and
+  // focus that lands outside the card all the same is brought back to a
+  // button on it, the one the page itself gives the keys to: never to a box
+  // to write in, which on a phone would bring up its keyboard unasked.
+  var canvasOut = false;
+  var canvasTab = null;
+
+  function cardUp() {
+    if (!built) {
+      return null;
+    }
+    if (shown.welcome) {
+      return ui.welcome;
+    }
+    if (shown.panel) {
+      return ui.panel;
+    }
+    return null;
+  }
+
+  // Called whenever a card comes or goes, before the game is given the keys,
+  // and with every look at the engine while it loads: the engine, as it
+  // starts, puts a canvas that is out of the Tab order back in. What it put
+  // there is then what the canvas goes back to.
+  function guardKeys() {
+    var element = canvas();
+    if (!element) {
+      return;
+    }
+    if (cardUp()) {
+      var now = element.getAttribute('tabindex');
+      if (!canvasOut || now !== '-1') {
+        canvasOut = true;
+        canvasTab = now;
+        element.setAttribute('tabindex', '-1');
+      }
+    } else if (canvasOut) {
+      canvasOut = false;
+      if (canvasTab === null) {
+        element.removeAttribute('tabindex');
+      } else {
+        element.setAttribute('tabindex', canvasTab);
+      }
+    }
+  }
+
+  function cardButton() {
+    if (shown.welcome) {
+      return ui.play;
+    }
+    if (shown.panel) {
+      return step < questions().length ? ui.steps[step].querySelector('button') : ui.back;
+    }
+    return null;
+  }
+
+  var keysComingBack = false;
+  document.addEventListener('focusin', function (event) {
+    var card = cardUp();
+    if (!card || keysComingBack || !event.target || card.contains(event.target)) {
+      return;
+    }
+    keysComingBack = true;
+    try {
+      guardKeys();
+      focusQuietly(cardButton());
+      if (!card.contains(document.activeElement)) {
+        if (!card.hasAttribute('tabindex')) {
+          card.setAttribute('tabindex', '-1');
+        }
+        focusQuietly(card);
+      }
+    } finally {
+      keysComingBack = false;
+    }
+  });
+
+  // Tab goes round within a card that is up (December 19, seen with real keys
+  // in the build's check): from its last control on to its first, and with
+  // Shift from its first back to its last. Left to the browser, Tab at
+  // either end put the keys on nothing at all, off the card, until it was
+  // pressed again. Heard on the way down to whatever has the keys, since
+  // shield() lets no key go on from a card, and also when nothing has them.
+  function controlsOf(card) {
+    var found = card.querySelectorAll('button, input, textarea, select, a[href]');
+    var list = [];
+    for (var i = 0; i < found.length; i++) {
+      var element = found[i];
+      if (element.disabled || element.tabIndex < 0) {
+        continue;
+      }
+      var shown = false;
+      try {
+        shown = element.getClientRects().length > 0;
+      } catch (error) {
+        shown = true;
+      }
+      if (shown) {
+        list.push(element);
+      }
+    }
+    return list;
+  }
+
+  document.addEventListener('keydown', function (event) {
+    if (event.key !== 'Tab' && event.keyCode !== 9) {
+      return;
+    }
+    var card = cardUp();
+    if (!card) {
+      return;
+    }
+    var controls = controlsOf(card);
+    if (controls.length === 0) {
+      event.preventDefault();
+      return;
+    }
+    var first = controls[0];
+    var last = controls[controls.length - 1];
+    var at = document.activeElement;
+    var inside = !!at && card.contains(at) && at !== card;
+    if (event.shiftKey && (!inside || at === first)) {
+      event.preventDefault();
+      focusQuietly(last);
+    } else if (!event.shiftKey && (!inside || at === last)) {
+      event.preventDefault();
+      focusQuietly(first);
+    }
+  }, true);
 
   function changed() {
     changedAt = clock();
@@ -1334,6 +1706,7 @@
       return;
     }
     shown.panel = true;
+    guardKeys();
     note('panel', { by: by });
     showLayer(ui.panel);
     ui.tab.hidden = true;
@@ -1345,6 +1718,7 @@
       return;
     }
     shown.panel = false;
+    guardKeys();
     changed();
     hideLayer(ui.panel);
     ui.tab.hidden = false;
@@ -1359,6 +1733,7 @@
     // The name as it stands now: it may have been typed while the game loaded.
     takeName();
     shown.welcome = false;
+    guardKeys();
     waitingToPlay = false;
     changed();
     hideLayer(ui.welcome);
@@ -1413,6 +1788,7 @@
   // The engine's own page shows its progress, and an error if it cannot run,
   // in an element of its own (#status), which it removes once the game runs.
   function watchEngine() {
+    guardKeys();
     var status = document.getElementById('status');
     if (status) {
       statusSeen = true;
@@ -1453,6 +1829,7 @@
     document.body.appendChild(buildTab());
     document.body.appendChild(buildPanel());
     built = true;
+    guardKeys();
     focusQuietly(ui.play);
     watchEngine();
     watcher = setInterval(watchEngine, 200);
@@ -1474,7 +1851,7 @@
   // is still up (November 27): a browser, a phone's above all, may show a copy
   // it kept, and that old copy then gives way to the new one. It reloads at
   // most once for each build, and never once Play has been pressed, or the
-  // box for a name has been pressed or typed in.
+  // box for a name has been pressed or typed in, or the page has settled.
   function checkFresh() {
     if (!BUILD || typeof window.fetch !== 'function') {
       return;
@@ -1484,11 +1861,33 @@
         return response.ok ? response.text() : '';
       }).then(function (text) {
         var newest = String(text || '').replace(/\s+/g, ' ').replace(/^ | $/g, '');
-        if (!newest || newest.length > 80 || newest === BUILD || !shown.welcome || played || nameTouched) {
+        // An answer that comes once the page has settled, four seconds on,
+        // moves it nowhere (December 19, from Codex's reading of the whole):
+        // a send may be on its way by then, and the page it moved to sent
+        // the same lines again. It stays on this build for this visit.
+        if (!newest || newest.length > 80 || newest === BUILD || settled || !shown.welcome || played || nameTouched) {
           settle();
           return;
         }
         var token = newest.replace(/[^0-9A-Za-z]+/g, '-');
+        // Where to move to, made before anything is noted or the page says
+        // it is leaving (December 19, found while the points of Codex's
+        // reading of the whole were repaired). In a browser with no URL the
+        // address could not be made after the page had said it was going,
+        // and the page then sent nothing, by a send or by beacon, for the
+        // whole visit. Where it cannot be made, the page stays.
+        var moveTo = '';
+        try {
+          var url = new URL(window.location.href);
+          url.searchParams.set('b', token);
+          moveTo = url.toString();
+        } catch (error) {
+          moveTo = '';
+        }
+        if (!moveTo) {
+          settle();
+          return;
+        }
         var tried = '';
         try {
           tried = window.sessionStorage.getItem(PREFIX + 'fresh') || '';
@@ -1505,9 +1904,13 @@
         // This page is going: it sends nothing more, by a send or by beacon,
         // and the page it moves to sends what waits.
         leaving = true;
-        var url = new URL(window.location.href);
-        url.searchParams.set('b', token);
-        window.location.replace(url.toString());
+        try {
+          window.location.replace(moveTo);
+        } catch (error) {
+          // The move was refused: the page stays, and sends as any other.
+          leaving = false;
+          settle();
+        }
       }).catch(function () {
         // No answer: the page stays as it is.
         settle();
