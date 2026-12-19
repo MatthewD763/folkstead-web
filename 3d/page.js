@@ -370,7 +370,27 @@
     }
   }
 
+  // The 3D trial stands at an address of its own, and the record must tell
+  // its plays from the game's (December 19). The game says so on the lines
+  // of a try and as it opens, but the page's own lines said nothing, and
+  // the oldest lines are dropped from a full outbox: a visit to the trial
+  // whose marked lines never arrived was counted as a visit to the game.
+  // Now every line made at the trial's address says so, by the same test of
+  // the address as the game's own (`_ready` in game_view.gd).
+  var look = '';
+  try {
+    if ((new URLSearchParams(String(window.location.search || ''))).get('look') === '3d' ||
+        String(window.location.pathname || '').indexOf('/3d/') >= 0) {
+      look = '3d';
+    }
+  } catch (error) {
+    // An address that cannot be read is the game's.
+  }
+
   function add(line) {
+    if (look) {
+      line.look = look;
+    }
     if (!everSeen) {
       // Kept as it was made, with its own time; numbered once it is seen.
       if (unseen.length < 500) {
@@ -384,6 +404,9 @@
     var length = JSON.stringify(line).length;
     if (length > LINE_CHARACTERS) {
       line = { type: line.type, seq: line.seq, visit: line.visit, cut: length };
+      if (look) {
+        line.look = look;
+      }
     }
     var list = readBox().slice();
     list.push(line);
